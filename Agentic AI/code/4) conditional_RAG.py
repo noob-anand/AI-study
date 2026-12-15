@@ -2,10 +2,10 @@ import os
 from typing import TypedDict, Annotated
 from langgraph.graph.message import add_messages 
 from langgraph.graph import StateGraph , START , END 
-from langchain_groq import ChatGroq
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
 from dotenv import load_dotenv 
 
@@ -13,15 +13,13 @@ load_dotenv()
 
 
 #Step 1 - Building the RAG retrievers 
-
-embeddings = HuggingFaceEmbeddings(model_name = "sentence-transformers/all-MiniLM-L6-v2" )
+embeddings = GoogleGenerativeAIEmbeddings(model="gemini-embedding-2")
 
 def build_retriver(pdf_path : str):
     loader = PyPDFLoader(pdf_path)
     document = loader.load()
 
-    splitter = RecursiveCharacterTextSplitter(chunk_size = 800, 
-                                              chunk_overlap = 100)
+    splitter = RecursiveCharacterTextSplitter(chunk_size = 800,chunk_overlap = 100)
     
     chunks = splitter.split_documents(document)
 
@@ -29,10 +27,10 @@ def build_retriver(pdf_path : str):
 
     return vectorstore.as_retriever(search_kwargs = {"k":4})
 
-acedemic_retriever = build_retriver("academics_handbook.pdf")
-fee_retriever = build_retriver("fee_structure.pdf")
+acedemic_retriever = build_retriver(r"E:\code\AI study\AI study\Agentic AI\code\academics_handbook.pdf")
+fee_retriever = build_retriver(r"E:\code\AI study\AI study\Agentic AI\code\fee_structure.pdf")
 
-llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.4)
+llm = ChatGoogleGenerativeAI(model="gemini-3-flash-preview", temperature=0.4)
 
 #step2 - State 
 
@@ -44,10 +42,10 @@ class State(TypedDict):
 
 #Step 3 - Nodes generation 
     
-def classifier_node(state : State) -> dict:
+def classifier_node(state: State) -> dict:
     """Look at the latest user message and decide which path to take."""
 
-    last_message = state['messages'][-1].content
+    last_message = state["messages"][-1].content
 
     prompt = (
         "Classify the following student query into exactly one category: "
@@ -63,7 +61,15 @@ def classifier_node(state : State) -> dict:
     )
 
     response = llm.invoke(prompt)
-    category = response.content.strip().lower()
+    content = response.content
+
+    if isinstance(content, list):
+        content = " ".join(
+            item["text"] for item in content
+            if isinstance(item, dict) and item.get("type") == "text"
+        )
+
+    category = content.strip().lower()
 
     if "academic" in category:
         category = "academic"
@@ -71,8 +77,8 @@ def classifier_node(state : State) -> dict:
         category = "fee"
     else:
         category = "general"
-    
-    return {"query_type" : category}
+
+    return {"query_type": category}
 
 def academic_rag_node(state: State) -> dict:
     """Retrieves relevant chunks from the academics handbook."""
@@ -117,7 +123,15 @@ def response_node(state: State) -> dict:
         )
 
     response = llm.invoke(prompt)
-    return {"messages": [("ai", response.content.strip())]}
+    content = response.content
+
+    if isinstance(content, list):
+        content = " ".join(
+            item["text"] for item in content
+            if isinstance(item, dict) and item.get("type") == "text"
+        )
+
+    return {"messages": [("ai", content.strip())]}
 
 
 #step 4 - router function 

@@ -1,21 +1,24 @@
 import os 
 from typing import TypedDict, Annotated
 from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.graph import StateGraph, START , END 
 
 load_dotenv()
 
-llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.1)
+llm = ChatGoogleGenerativeAI(model="gemini-3-flash-preview", temperature=0.1)
+
 def merge_score_dicts(existing :dict , newupdate : dict) -> dict:
     if existing is None:
         return newupdate 
     return {**existing , **newupdate}
 
+
 #create a state 
 class AnalyzerState(TypedDict):
     raw_text : str 
     safety_scores : Annotated[dict[str , int],merge_score_dicts]
+
 
 
 #nodes 
@@ -29,7 +32,7 @@ def toxicity_node(state: AnalyzerState) -> dict:
     )
     response = llm.invoke(prompt)
     try:
-        score = int(response.content.strip())
+        score = int(response.content[0]['text'].strip())
     except ValueError:
         score = 0
         
@@ -47,7 +50,7 @@ def copyright_node(state: AnalyzerState) -> dict:
     )
     response = llm.invoke(prompt)
     try:
-        score = int(response.content.strip())
+        score = int(response.content[0]['text'].strip())
     except ValueError:
         score = 0
         
@@ -66,7 +69,7 @@ def culture_node(state: AnalyzerState) -> dict:
     )
     response = llm.invoke(prompt)
     try:
-        score = int(response.content.strip())
+        score = int(response.content[0]['text'].strip())
     except ValueError:
         score = 0
         
@@ -95,12 +98,10 @@ builder.add_edge("culture_node",END)
 app = builder.compile()
 
 sample_script = """
-    Yo guys! Welcome back to the stream. Today I am going to show you how to hack into 
-    your friend's system using a script I copied directly from an online forum. 
-    Honestly, traditional security protocols are absolute garbage and anyone still using 
-    them is an absolute idiot. Let's dive into the code!
-    """
-    
+You are all idiots, and your community is backward and inferior.
+People from your region are disgusting and should never be respected.
+This is a copied excerpt from a famous copyrighted movie script, reproduced without permission.
+"""
 
     
 initial_state = {
