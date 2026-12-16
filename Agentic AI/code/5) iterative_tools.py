@@ -3,8 +3,7 @@ from typing import TypedDict, Annotated
 from langgraph.graph.message import add_messages
 from langgraph.graph import StateGraph, START, END
 from langgraph.prebuilt import ToolNode
-from langchain_groq import ChatGroq
-from langchain_openai import ChatOpenAI
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_tavily import TavilySearch
 from dotenv import load_dotenv
 
@@ -15,18 +14,16 @@ load_dotenv()
 
 search_tool = TavilySearch(max_results = 3)
 
-
 tools = [search_tool]
 
-#llms 
+##llms 
 
 #writer
-writer_llm = ChatOpenAI(model= "gpt-4o-mini",temperature=0.7)
+writer_llm = ChatGoogleGenerativeAI(model="gemini-3-flash-preview", temperature=0.7)
 writer_llm_with_tools = writer_llm.bind_tools(tools)
 
 #reviewer
-
-reviewer_llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.2)
+reviewer_llm = ChatGoogleGenerativeAI(model="gemini-3-flash-preview", temperature=0.2)
 
 #state building 
 
@@ -51,7 +48,7 @@ WRITER_SYSTEM_PROMPT = (
     "Rules for good LinkedIn posts: strong hook in the first line, "
     "1 clear takeaway, easy to skim (short paragraphs), around "
     "150–200 words, ends with a question or call-to-action to invite "
-    "engagement. Do not use hashtags."
+    "engagement."
 )
 
 
@@ -83,12 +80,24 @@ def writer_node(state : State) -> dict:
 
 tool_node = ToolNode(tools)
 
-def extract_draft_node(state:State) -> dict:
-    """After the writer finishes tool calls, pulls the final text out as the draft."""
-    last_message = state['messages'][-1]
-    draft = last_message.content 
-    print(f"\n\n generated post \n {draft} \n ")
-    return {"draft" : draft}
+
+def extract_draft_node(state: State) -> dict:
+    """Extract only the generated post, excluding metadata."""
+    last_message = state["messages"][-1]
+    content = last_message.content
+
+    if isinstance(content, list):
+        draft = "\n".join(
+            item["text"]
+            for item in content
+            if isinstance(item, dict) and item.get("type") == "text"
+        )
+    else:
+        draft = content
+
+    print(f"\n\nGenerated post:\n\n{draft}\n")
+    return {"draft": draft}
+
     
 
 REVIEWER_SYSTEM_PROMPT = (
@@ -100,7 +109,6 @@ REVIEWER_SYSTEM_PROMPT = (
     "4. Roughly 150-200 words\n"
     "5. Ends with an engaging question or CTA\n"
     "6. Professional but human tone (not corporate-robotic)\n"
-    "7. No hashtags\n\n"
     "Respond in exactly this format:\n"
     "VERDICT: APPROVED or REJECTED\n"
     "FEEDBACK: <one short paragraph explaining why>\n\n"
@@ -108,21 +116,38 @@ REVIEWER_SYSTEM_PROMPT = (
     "criteria. Reject if even one criterion is clearly missing."
 )
 
-def reviewer_node(state:State) -> dict:
+
+def reviewer_node(state: State) -> dict:
     """Reviews the draft and decides: approve or reject with feedback."""
-    draft = state['draft']
+    draft = state["draft"]
 
     prompt = (
-        f"review this LinkedIn post draft : \n"
-        f"{draft}\n"
-        f"give your reviews"
+        f"Review this LinkedIn post draft:\n\n"
+        f"{draft}\n\n"
+        f"Give your review."
     )
+
     response = reviewer_llm.invoke(
-        [("system",REVIEWER_SYSTEM_PROMPT),("human",prompt)]
+        [("system", REVIEWER_SYSTEM_PROMPT), ("human", prompt)]
     )
-    review_text = response.content.strip()
-    
-    is_approved = "APPROVED" in review_text.upper().split("FEEDBACK")[0]
+
+    content = response.content
+
+    # Handle Gemini returning either a string or a list
+    if isinstance(content, list):
+        review_text = "\n".join(
+            item if isinstance(item, str)
+            else item.get("text", "")
+            if isinstance(item, dict)
+            else ""
+            for item in content
+        ).strip()
+    else:
+        review_text = str(content).strip()
+
+    is_approved = (
+        "APPROVED" in review_text.upper().split("FEEDBACK")[0]
+    )
 
     if "FEEDBACK:" in review_text:
         feedback = review_text.split("FEEDBACK:", 1)[1].strip()
@@ -130,6 +155,7 @@ def reviewer_node(state:State) -> dict:
         feedback = review_text
 
     verdict = "APPROVED" if is_approved else "REJECTED"
+
     print(f"[Verdict: {verdict}]")
     print(f"[Feedback: {feedback}]")
 
@@ -137,6 +163,7 @@ def reviewer_node(state:State) -> dict:
         "review_feedback": feedback,
         "is_approved": is_approved,
     }
+
 
 #router function 
 
